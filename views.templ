@@ -1,0 +1,319 @@
+package main
+
+import "fmt"
+
+templ layout(tab string, page templ.Component) {
+	<!DOCTYPE html>
+	<html lang="fr-CA">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="theme-color" content="#f6f4fa"/>
+			<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":0}'/>
+			<title>Dépenses</title>
+			<link rel="manifest" href="/static/app.webmanifest"/>
+			<link rel="icon" href="/static/icon-192.png"/>
+			<script src="/static/app.js"></script>
+			<link rel="stylesheet" href="/static/app.css"/>
+			<script defer src="/static/vendor/htmx.min.js"></script>
+		</head>
+		<body>
+			<header class="top">
+				<div class="top-inner">
+					<a href="/" class="brand" aria-label="Dépenses"><img src="/static/icon-192.png" alt="" width="34" height="34"/><span>Dépenses</span></a>
+					<div class="top-actions">
+						<nav aria-label="Navigation principale">
+							<a href="/" class={ templ.KV("current", tab == "add") } aria-current={ navCurrent(tab == "add") }>Accueil</a>
+							<a href="/transactions" class={ templ.KV("current", tab == "history") } aria-current={ navCurrent(tab == "history") }>Transactions</a>
+						</nav>
+						<button class="button theme-toggle" type="button" aria-label="Mode sombre" aria-pressed="false" data-theme-toggle hidden>
+							<svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M20.9 13.35a9 9 0 0 1-10.25-10.25A9 9 0 1 0 20.9 13.35Z"></path>
+							</svg>
+							<svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+								<circle cx="12" cy="12" r="4"></circle>
+								<path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"></path>
+							</svg>
+						</button>
+					</div>
+				</div>
+			</header>
+			<main id="content" class="shell">
+				@page
+			</main>
+		</body>
+	</html>
+}
+
+func navCurrent(active bool) string {
+	if active {
+		return "page"
+	}
+	return "false"
+}
+
+templ capturePage(saved bool, message string, canScan bool, data reviewedForm) {
+	<section class="add entry-page">
+		<div class="section-title"><h1>Ajouter une dépense</h1></div>
+		if saved {
+			<p class="notice success" role="status">Dépense enregistrée.</p>
+		}
+		<div id="import-error">@importError(message)
+</div>
+		<form class="card capture" action="/scan" method="post" enctype="multipart/form-data" hx-post="/scan" hx-encoding="multipart/form-data" hx-target="#content" hx-disabled-elt="find button, find .file-picker input, find .photo-picker input, #quick-entry button[type=submit]" hx-indicator="#sending" hx-sync="#content:drop" data-capture>
+			<figure class="capture-preview" data-preview hidden>
+				<img alt="Aperçu du reçu" data-preview-image hidden/>
+				<figcaption data-file-name></figcaption>
+			</figure>
+			<div class="capture-actions">
+				<label class="button primary photo-picker">
+					<span class="camera-icon" aria-hidden="true"></span>
+					Prendre une photo
+					<input type="file" name="receipt" accept="image/*" capture="environment" aria-label="Prendre une photo"/>
+				</label>
+				<label class="button file-picker">
+					Importer
+					<input type="file" name="receipt" accept="image/jpeg,image/png,image/webp,application/pdf" aria-label="Importer"/>
+				</label>
+				<a class="button phone-manual" href="/manual" hx-get="/manual" hx-target="#content" hx-push-url="true">Ajouter</a>
+			</div>
+			<div data-send-area class="send-area">
+				<button class="button primary" type="submit">
+					if canScan {
+						Envoyer
+					} else {
+						Joindre
+					}
+				</button>
+				<span id="sending" class="htmx-indicator" role="status">
+					if canScan {
+						Analyse en cours…
+					} else {
+						Envoi…
+					}
+				</span>
+			</div>
+			<p class="upload-error" data-upload-error role="alert" hidden></p>
+		</form>
+		<div id="quick-entry" class="quick-entry">@entryForm(data)
+</div>
+	</section>
+}
+
+templ importError(message string) {
+	if message != "" {
+		<p class="notice error" role="alert">{ message }</p>
+	}
+}
+
+templ categoryOptions(selected string) {
+	for _, item := range categories {
+		<option value={ item.ID } selected?={ item.ID == selected }>{ item.Name }</option>
+	}
+}
+
+templ lineFields(l line) {
+	<div class="line-fields">
+		<label>Article<input name="label" value={ l.Label } maxlength="300"/></label>
+		<label>Montant payé<input name="line_amount" value={ l.Amount } inputmode="decimal" maxlength="20" placeholder="0,00"/></label>
+		<label>
+			Catégorie
+			<select name="line_category">
+				<option value="">Catégorie du reçu</option>
+				@categoryOptions(l.Override)
+			</select>
+		</label>
+		<button class="remove-line" type="button" title="Retirer l’article" aria-label="Retirer l’article" data-remove-line>×</button>
+	</div>
+}
+
+func savePath(data reviewedForm) string {
+	if data.Editing {
+		return "/transactions/" + data.Entry.ID
+	}
+	return "/transactions"
+}
+
+templ reviewForm(data reviewedForm) {
+	<section class="add review">
+		<div class="section-title">
+			if data.Editing {
+				<h1>Modifier</h1>
+			} else if data.Entry.ReceiptID != "" {
+				<h1>Vérifier le reçu</h1>
+			} else {
+				<h1>Ajouter une dépense</h1>
+			}
+		</div>
+		@entryForm(data)
+	</section>
+}
+
+func entryTarget(data reviewedForm) string {
+	if data.QuickEntry {
+		return "#quick-entry"
+	}
+	return "#content"
+}
+
+templ entryForm(data reviewedForm) {
+	if data.Notice != "" {
+		<p class="notice" role="status">{ data.Notice }</p>
+	}
+	if data.Error != "" {
+		<p class="notice error" role="alert">{ data.Error }</p>
+	}
+	if data.Entry.ReceiptID != "" {
+		<details class="receipt-view card">
+			<summary>Voir le reçu</summary>
+			if data.ReceiptType == "application/pdf" {
+				<a href={ templ.SafeURL("/receipts/" + data.Entry.ReceiptID) } target="_blank" rel="noopener">Ouvrir le PDF</a>
+			} else {
+				<a href={ templ.SafeURL("/receipts/" + data.Entry.ReceiptID) } target="_blank" rel="noopener">
+					<img src={ "/receipts/" + data.Entry.ReceiptID } loading="lazy" alt="Reçu importé"/>
+				</a>
+			}
+		</details>
+	}
+	<form class="card review-form" method="post" action={ templ.SafeURL(savePath(data)) } hx-post={ savePath(data) } hx-target={ entryTarget(data) } hx-sync="#content:drop" hx-disabled-elt="find button[type='submit']">
+		<input type="hidden" name="id" value={ data.Entry.ID }/>
+		<input type="hidden" name="receipt_id" value={ data.Entry.ReceiptID }/>
+		<input type="hidden" name="category" value={ data.Entry.Category }/>
+		if data.QuickEntry {
+			<input type="hidden" name="quick_entry" value="1"/>
+		}
+		<div class="field-grid">
+			<label class="full">
+				Description
+				<input name="merchant" value={ data.Entry.Merchant } maxlength="200" required/>
+			</label>
+			<label>
+				Montant (CAD)
+				<input name="amount" value={ data.Entry.Amount } inputmode="decimal" placeholder="0,00" maxlength="20" required/>
+			</label>
+			<label>
+				Date
+				<input type="date" name="date" value={ data.Entry.Date } required/>
+			</label>
+		</div>
+		<details class="line-editor" open?={ data.QuickEntry || (data.Error != "" && len(data.Entry.Lines) > 0) }>
+			<summary>
+				Lignes
+				if len(data.Entry.Lines) > 0 {
+					<span class="count">{ fmt.Sprint(len(data.Entry.Lines)) }</span>
+				}
+			</summary>
+			<p class="split-summary" data-split-summary aria-live="polite" hidden></p>
+			<div data-lines>
+				for _, l := range data.Entry.Lines {
+					@lineFields(l)
+				}
+				if len(data.Entry.Lines) == 0 {
+					@lineFields(line{})
+				}
+			</div>
+			<template data-line-template>
+				@lineFields(line{})
+			</template>
+			<button class="button small" type="button" data-add-line>Ajouter une ligne</button>
+		</details>
+		<div class="form-actions">
+			<button class="button primary" type="submit">Enregistrer</button>
+			if data.Editing {
+				<a class="quiet-link" href="/transactions">Annuler</a>
+			} else if !data.QuickEntry {
+				<a class="quiet-link" href="/">Annuler</a>
+			}
+		</div>
+	</form>
+}
+
+func filterURL(period, category, at string) templ.SafeURL {
+	path := "/transactions?period=" + period
+	if category != "" {
+		path += "&category=" + category
+	}
+	if at != "" {
+		path += "&at=" + at
+	}
+	return templ.SafeURL(path)
+}
+
+templ historyPage(view historyView, saved bool) {
+	<section class="history">
+		<div class="section-title"><h1>Transactions</h1></div>
+		if saved {
+			<p class="notice success" role="status">Transaction modifiée.</p>
+		}
+		<div class="summary">
+			<div class="card metric featured"><span>Ce mois-ci · { view.MonthLabel }</span><strong>{ view.MonthAmount }</strong></div>
+			<div class="card metric">
+				<span>Moyenne mensuelle</span><strong>{ view.AverageAmount }</strong>
+				if view.AverageMonths > 0 {
+					<small>{ fmt.Sprint(view.AverageMonths) } mois complets</small>
+				}
+			</div>
+			<div class="card metric"><span>Année à ce jour · { view.YearLabel }</span><strong>{ view.YearAmount }</strong></div>
+			<div class="card metric"><span>12 derniers mois complets</span><strong>{ view.RollingAmount }</strong></div>
+		</div>
+		<div class="filters">
+			<div class="periods" aria-label="Période">
+				<a class={ templ.KV("chosen", view.Period == "month") } href={ filterURL("month", view.SelectedCategory, "") }>Ce mois</a>
+				<a class={ templ.KV("chosen", view.Period == "year") } href={ filterURL("year", view.SelectedCategory, "") }>Cette année</a>
+				<a class={ templ.KV("chosen", view.Period == "all") } href={ filterURL("all", view.SelectedCategory, "") }>Tout</a>
+			</div>
+			if view.SelectedCategory != "" {
+				<a class="filter-chip" href={ filterURL(view.Period, "", view.PeriodDate) } aria-label="Retirer le filtre de catégorie">{ categoryName(view.SelectedCategory) } ×</a>
+			}
+		</div>
+		<div class="period-total">
+			<div class="period-date">
+				if view.Previous != "" {
+					<a href={ filterURL(view.Period, view.SelectedCategory, view.Previous) } aria-label="Période précédente">‹</a>
+				}
+				<strong>{ view.PeriodLabel }</strong>
+				if view.Next != "" {
+					<a href={ filterURL(view.Period, view.SelectedCategory, view.Next) } aria-label="Période suivante">›</a>
+				}
+			</div>
+			<span>Total net <strong>{ view.PeriodAmount }</strong></span>
+		</div>
+		<div class="history-columns">
+			<section class="card breakdown">
+				<h2>Par catégorie</h2>
+				if len(view.Categories) == 0 {
+					<p class="empty">Aucune dépense.</p>
+				}
+				for _, item := range view.Categories {
+					<a class={ "category-row", templ.KV("selected",item.ID==view.SelectedCategory) } href={ filterURL(view.Period, item.ID, view.PeriodDate) }>
+						<span>{ item.Name }</span><strong>{ item.Amount }</strong>
+						<progress value={ fmt.Sprintf("%.2f", item.Width) } max="100" aria-hidden="true"></progress>
+					</a>
+				}
+				if len(view.Merchants) > 0 {
+					<div class="merchant-summary">
+						<h2>Commerçants fréquents</h2>
+						for _, item := range view.Merchants {
+							<div class="merchant-total">
+								<span>{ item.Name } <small>{ fmt.Sprintf("· %d achats", item.Visits) }</small></span>
+								<strong>{ item.Amount }</strong>
+							</div>
+						}
+					</div>
+				}
+			</section>
+			<section class="card list">
+				<h2>Transactions <span class="count">{ fmt.Sprint(len(view.Rows)) }</span></h2>
+				if len(view.Rows) == 0 {
+					<p class="empty">Aucune transaction.</p>
+				}
+				for _, row := range view.Rows {
+					<a class="transaction" href={ templ.SafeURL("/transactions/" + row.Entry.ID) }>
+						<span><strong>{ row.Entry.Merchant }</strong><small>{ row.DisplayCategory } · { row.DisplayDate }</small></span>
+						<strong>{ row.DisplayAmount }</strong>
+					</a>
+				}
+			</section>
+		</div>
+	</section>
+}
